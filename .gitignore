@@ -1,0 +1,15 @@
+# This workspace also contains concept art, personal research and the standalone build.
+/*
+!/.gitignore
+!/README.md
+!/Sift-B/
+!/tests/
+/tests/*
+!/tests/siftB-*.cjs
+.DS_Store
+node_modules/
+.env
+.env.*
+*.pem
+*.key
+*.zip
