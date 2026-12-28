@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimum_chrome_version": "116",
   "name": "Sift B — Topic feed for YouTube",
   "short_name": "Sift B",
@@ -11,7 +11,7 @@
   "background": {"service_worker":"worker.js"},
   "content_scripts": [{
     "matches":["https://www.youtube.com/*"],
-    "js":["model.js","art.js","ui.js","feed.js"],
+    "js":["model.js","releases.js","art.js","ui.js","feed.js"],
     "css":["feed.css"],
     "run_at":"document_idle"
   }]

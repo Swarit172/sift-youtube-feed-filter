@@ -27,6 +27,16 @@ h1{font-size:31px;letter-spacing:-1.25px;line-height:1.16;font-weight:750}
 .right{margin-left:auto}
 .exit{color:var(--dim);padding:7px 10px;border-radius:9px;font-size:13px}
 .exit:hover,.x:hover{background:var(--soft);color:var(--purple)}
+#update{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin:0 0 20px;padding:18px;border:1px solid var(--edge);background:var(--tint);border-radius:16px}
+.release-icon{display:grid;place-items:center;background:var(--paper);border-radius:12px;color:var(--purple);width:38px;height:38px}
+.release-icon .ic{width:21px;height:21px}
+.release-copy{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}
+.release-copy strong{font-size:17px}
+.release-copy ul{margin:6px 0;padding-left:18px}
+.release-copy small,#preview,#later{font-size:13px;color:var(--dim)}
+.release-copy .link{font-size:13px;gap:2px;margin:5px 0 0 6px}
+.release-actions{display:grid;gap:10px;align-self:center}
+#later:hover{color:var(--purple);text-decoration:underline}
 .topics,.row,.fieldrow{flex-wrap:wrap}
 .topics{gap:8px}
 .chip,.btn,.cta,.sort{background:var(--paper);border:1px solid var(--line);border-radius:11px;height:38px;padding:0 14px;box-shadow:var(--shadow);font-size:14px}

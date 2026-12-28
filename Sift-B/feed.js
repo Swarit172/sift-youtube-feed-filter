@@ -1,7 +1,9 @@
 (async () => {
 'use strict';
 const M=SiftModel;
-let prefs=M.normalise((await chrome.storage.local.get('preferences')).preferences);
+let {preferences,release,reminder}=await chrome.storage.local.get(['preferences','release','reminder']);
+let prefs=M.normalise(preferences);
+const installed=chrome.runtime.getManifest().version;
 const get=(selector,root=document)=>root.querySelector(selector);
 const list=(selector,root=document)=>Array.from(root.querySelectorAll(selector));
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
@@ -20,6 +22,8 @@ const dirty=()=>new URL(location.href).searchParams.get('search_query')!==M.quer
 const save=()=>chrome.storage.local.set({preferences:prefs});
 let activePage=null, container=null, lastURL='', matched=0, total=0, pending=false;
 let selected=[...prefs.ids];
+let searchTimer, updateTimer;
+const changedTopics=()=>selected.join('.')!==prefs.ids.join('.');
 let loading=false, progressTimer;
 const navs=new Map();
 // Static templates and escaped user labels only. Use shadow DOM to isolate YouTube's styles.
@@ -38,6 +42,38 @@ const dialog=document.createElement('dialog');
 dialog.setAttribute('aria-labelledby','sift-title');
 ui.root.append(dialog);
 const find=s=>get(s,ui.root);
+function updateNotice(){
+  const panel=find('#update');
+  if(!panel)return;
+  const info=SiftReleases.notice(release,installed,reminder);
+  panel.hidden=!info;
+  if(!info){panel.replaceChildren();return}
+  panel.innerHTML=`<div class="release-icon">${icon('Sparkles')}</div>
+    <div class="release-copy"><strong>Sift ${esc(info.version)} is available</strong>
+    ${info.notes.length?'<ul>'+info.notes.map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul>':''}
+    <small>Replace the files in your Sift-B folder, reload Sift in Chrome, then refresh YouTube.</small>
+    <a class="link" href="${info.page}" target="_blank" rel="noopener noreferrer">Release notes ${icon('ArrowUpRight')}</a></div>
+    <div class="release-actions"><a class="cta" href="${info.download}" target="_blank" rel="noopener noreferrer">Download update</a>
+    <button id="later" title="Remind me in 24 hours">Remind me later</button></div>`;
+}
+function checkRelease(){
+  if(!activePage||!onFeed()||document.hidden||!chrome.runtime?.id)return;
+  updateNotice();
+  chrome.runtime.sendMessage('check-release').catch(()=>{});
+}
+document.addEventListener('visibilitychange',checkRelease);
+// Batch quick topic toggles into one YouTube search. Never interrupt an open dialog.
+function queueSearch(){
+  clearTimeout(searchTimer);
+  if(!selected.length||!changedTopics()||dialog.open)return;
+  searchTimer=setTimeout(async()=>{
+    if(!activePage||!onFeed()||dialog.open||location.href!==lastURL)return;
+    prefs.ids=[...selected];
+    await save();
+    if(!changedTopics()&&location.href===lastURL&&onFeed())navigate();
+  },500);
+}
+dialog.addEventListener('close',queueSearch);
 function navigate(){
   const target=url();
   if(target===location.href)location.reload();
@@ -83,6 +119,7 @@ function render(){
    <div class="title">${logo}<h1>Sift feed</h1><small id="count" aria-live="polite"></small>
    <a class="exit right" href="${esc(location.pathname+location.search)}" title="Show this search in YouTube's normal layout">${icon('Search')}YouTube search</a>
    <a class="exit" href="/" title="Return to the regular YouTube homepage">${icon('ArrowLeft')}Home</a></div>
+   <section id="update" aria-label="Sift update" aria-live="polite" hidden></section>
    <div class="topics" aria-label="Select topics">${choices.map(t=>{
      const on=selected.includes(t.id);
      return `<button class="chip ${on?'on':''}" aria-pressed="${on}" data-topic="${t.id}" title="${esc(t.term)}" style="--accent:${t.color}">${icon(t.icon)}${esc(t.name)}${on?icon('Check'):''}</button>`;
@@ -97,17 +134,21 @@ function render(){
    <div class="note" id="note" hidden></div>
    </div>`;
   status();
+  updateNotice();
 }
 function status(){
   const count=find('#count'),note=find('#note');
   if(!note)return;
-  const changed=selected.join('.')!==prefs.ids.join('.');
   const items=[];
   count.textContent=total?matched+' of '+total+' loaded':loading?'Loading…':'No cards found';
-  if(changed||dirty()){
-    items.push(`<button class="cta" id="apply" ${selected.length?'':'disabled'}>${icon('Search')}Search selected topics</button>`);
-    if(changed)items.push(`<button class="link" id="undo">Cancel</button>`);
-    items.push(selected.length?'YouTube will run a new search.':'Choose at least one topic.');
+  const preview=find('#preview');
+  if(preview)preview.textContent=count.textContent;
+  if(!selected.length){
+    items.push('Choose a topic to see videos.');
+  }else if(changedTopics()){
+    count.textContent='Updating…';
+  }else if(dirty()){
+    items.push(`<button class="link" id="refresh">Refresh this search</button>`);
   }else{
     const labels={days:days[prefs.days],views:views[prefs.views],minutes:lengths[prefs.minutes],exclude:'Exclude '+prefs.exclude,strict:'All search matches'};
     for(const k of applied())items.push(`<button class="tag" data-clear="${k}">${esc(labels[k].slice(0,55))} ${icon('X')}</button>`);
@@ -135,7 +176,8 @@ function filters(){
     ${prefs.format==='short'?'':field('minutes','Minimum standard video length',lengths)}
     <label>Exclude titles or channels<input name="exclude" placeholder="reactions, trailers" maxlength="150" value="${esc(prefs.exclude)}"></label>
     <label class="toggle"><span>Match topics in titles<small>Keep videos whose titles match at least one selected topic. Switch off to include broader YouTube results.</small></span><input type="checkbox" name="strict" ${prefs.strict?'checked':''}></label>
-    <div class="actions"><button type="button" class="btn" id="reset">Reset</button><button class="cta">Apply filters</button></div></form>`);
+    <div class="actions"><button type="button" class="btn" id="reset">Reset</button><small id="preview" aria-live="polite"></small><button class="cta">Done</button></div></form>`);
+  status();
 }
 function addTopic(){
   showModal('Custom topics',`<p>Use keywords you want to send to YouTube. You can combine topics in the feed.</p>
@@ -152,27 +194,41 @@ ui.root.addEventListener('click',async e=>{
   if('close' in d){dialog.close();return}
   if(d.topic){
     selected=selected.includes(d.topic)?selected.filter(x=>x!==d.topic):[...selected,d.topic];
-    render();find('[data-topic="'+d.topic+'"]')?.focus({preventScroll:true});return;
+    render();filterLoaded();queueSearch();
+    find('[data-topic="'+d.topic+'"]')?.focus({preventScroll:true});return;
   }
   if(d.format)prefs.format=d.format;
   if(d.clear)prefs[d.clear]=M.defaults[d.clear];
   if(d.remove){
     prefs.extra=prefs.extra.filter(t=>t.id!==d.remove);
-    prefs=M.normalise({...prefs,ids:prefs.ids.filter(id=>id!==d.remove)});
-    selected=[...prefs.ids];addTopic();
+    if(selected.includes(d.remove)){
+      selected=selected.filter(id=>id!==d.remove);
+      if(!selected.length)selected=M.normalise().ids;
+      dialog.close();
+    }else addTopic();
   }
   switch(b.id){
     case 'native':activePage.toggleAttribute('data-sift-native');status();return;
     case 'add':addTopic();return;
     case 'filter':filters();return;
-    case 'undo':selected=[...prefs.ids];render();return;
-    case 'apply':if(selected.length){prefs.ids=[...selected];await save();navigate()}return;
+    case 'refresh':navigate();return;
+    case 'later':
+      reminder={tag:release.tag_name,until:Date.now()+24*SiftReleases.hour};
+      updateNotice();await chrome.storage.local.set({reminder});return;
     case 'clear':Object.assign(prefs,M.defaults,{strict:false});break;
-    case 'reset':Object.assign(prefs,M.defaults);dialog.close();break;
+    case 'reset':
+      for(const key of ['views','days','minutes','exclude','strict'])prefs[key]=M.defaults[key];
+      commit();filters();return;
   }
   commit();
 });
 ui.root.addEventListener('change',e=>{if(e.target.id==='sort'){prefs.sort=e.target.value;commit()}});
+dialog.addEventListener('input',e=>{
+  const field=e.target;
+  if(field.form?.id!=='filters')return;
+  prefs[field.name]=field.type==='checkbox'?field.checked:field.name==='exclude'?field.value.trim():Number(field.value);
+  commit();
+});
 ui.root.addEventListener('keydown',e=>e.stopPropagation());
 ui.root.addEventListener('submit',async e=>{
   e.preventDefault();e.stopPropagation();
@@ -184,10 +240,9 @@ ui.root.addEventListener('submit',async e=>{
     }
     const id='x'+crypto.randomUUID().slice(-12);
     prefs.extra.push({id,name,term});prefs.ids=[id];
-    await save();dialog.close();navigate();return;
+    selected=[id];await save();dialog.close();navigate();return;
   }
-  Object.assign(prefs,{views:+data.get('views'),days:+data.get('days'),minutes:+data.get('minutes'),exclude:data.get('exclude').trim(),strict:data.has('strict')});
-  dialog.close();commit();
+  dialog.close();
 });
 function commit(){save();render();filterLoaded();mountNav()}
 
@@ -211,7 +266,7 @@ function filterLoaded(){
   if(!grid)return;
   grid.setAttribute('data-sift-surface','');
   activePage.dataset.siftB=prefs.format;
-  const matches=M.predicate(prefs), visible=[], slots=[];
+  const matches=selected.length?M.predicate({...prefs,ids:selected}):()=>false, visible=[], slots=[];
   const order=(el,position)=>{
     if(el.style.getPropertyValue('--sift-order')!==String(position))el.style.setProperty('--sift-order',String(position));
   };
@@ -268,6 +323,8 @@ function detach(){
   activePage?.removeAttribute('data-sift-native');
   activePage=null;container=null;
   clearTimeout(progressTimer);
+  clearTimeout(searchTimer);
+  clearInterval(updateTimer);
 }
 function sync(force=false){
   const next=onFeed()?get('ytd-search:not([hidden])'):null;
@@ -283,6 +340,8 @@ function sync(force=false){
     total=0;matched=0;loading=true;
     target.prepend(ui.host);
     render();filterLoaded();
+    checkRelease();
+    updateTimer=setInterval(checkRelease,SiftReleases.hour);
     progressTimer=setTimeout(()=>{loading=false;status()},4800);
   }else if(force)filterLoaded();
 }
@@ -297,8 +356,11 @@ new MutationObserver(records=>{
 }).observe(document.documentElement,{childList:true,subtree:true,characterData:true});
 for(const event of ['yt-navigate-finish','yt-page-data-updated','yt-guide-refreshed','popstate','pageshow','hashchange'])window.addEventListener(event,schedule);
 chrome.storage.onChanged.addListener((changes,area)=>{
-  if(area!=='local'||!changes.preferences)return;
-  if(!onFeed()){prefs=M.normalise(changes.preferences.newValue);mountNav()}
+  if(area!=='local')return;
+  if(changes.release)release=changes.release.newValue;
+  if(changes.reminder)reminder=changes.reminder.newValue;
+  if(changes.release||changes.reminder)updateNotice();
+  if(changes.preferences&&!onFeed()){prefs=M.normalise(changes.preferences.newValue);mountNav()}
 });
 sync(true);
 setTimeout(()=>{mountNav();sync(true)},1600);
