@@ -2,6 +2,12 @@
 /*
 !/.gitignore
 !/README.md
+!/docs/
+/docs/*
+!/docs/banner.svg
+!/docs/feed.png
+!/docs/shorts.png
+!/docs/most-viewed.png
 !/Sift-B/
 !/tests/
 /tests/*
